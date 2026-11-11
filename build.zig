@@ -1,36 +1,55 @@
 const std = @import("std");
 
+const Implementation = enum {
+    naive,
+    fork,
+    epoll,
+
+    pub fn path(self: Implementation) []const u8 {
+        return switch (self) {
+            .naive => "src/server-naive.zig",
+            .fork => "src/server-fork.zig",
+            .epoll => "src/server-epoll.zig",
+        };
+    }
+
+    pub fn name(self: Implementation) []const u8 {
+        const base = std.Io.Dir.path.basename(self.path());
+        return std.mem.trimEnd(u8, base, ".zig");
+    }
+};
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
-    const exe_mod = b.createModule(.{
-        .root_source_file = b.path("src/main.zig"),
+    const linux_mod = b.createModule(.{
+        .root_source_file = b.path("src/lib/linux.zig"),
         .target = target,
         .optimize = optimize,
     });
 
+    const server = b.option(Implementation, "impl", "Select which server implementation to run") orelse .fork;
+
+    const exe_mod = b.createModule(.{
+        .root_source_file = b.path(server.path()),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "linux", .module = linux_mod },
+        },
+    });
+
     const exe = b.addExecutable(.{
-        .name = "tcp_server",
+        .name = server.name(),
         .root_module = exe_mod,
     });
 
     b.installArtifact(exe);
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.step.dependOn(b.getInstallStep());
-
-    if (b.args) |args| {
-        run_cmd.addArgs(args);
-    }
+    run_cmd.addPassthruArgs();
 
     const run_step = b.step("run", "Run the app");
     run_step.dependOn(&run_cmd.step);
-
-    const exe_unit_tests = b.addTest(.{
-        .root_module = exe_mod,
-    });
-
-    const run_exe_unit_tests = b.addRunArtifact(exe_unit_tests);
-    const test_step = b.step("test", "Run unit tests");
-    test_step.dependOn(&run_exe_unit_tests.step);
 }
