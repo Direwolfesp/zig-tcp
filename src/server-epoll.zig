@@ -23,33 +23,55 @@ pub fn main() !void {
     try linux.listen(listener_fd, 128);
     std.log.debug("Listening on 127.0.0.1:7777", .{});
 
-    while (true) {
-        var client_addr_in: linux.sockaddr.in = undefined;
-        var client_addr_in_len: linux.socklen_t = @sizeOf(@TypeOf(client_addr_in));
-        const client = try linux.accept(listener_fd, @ptrCast(&client_addr_in), &client_addr_in_len);
+    // initialize epoll instant
+    var events: [128]linux.epoll_event = undefined;
+    const epoll_fd = try linux.epoll_create();
 
-        try handleClient(client, &client_addr_in);
-        std.log.debug("connection closed", .{});
-    }
-}
-
-fn handleClient(socket: linux.fd_t, address: *const linux.sockaddr.in) !void {
-    defer linux.close(socket);
-
-    const client_address: std.Io.net.IpAddress = .{ .ip4 = .{
-        .bytes = @bitCast(address.addr),
-        .port = address.port,
-    } };
-    std.log.debug("new connection from {f}", .{client_address});
+    // register listener socket
+    events[0] = .{
+        .data = .{ .fd = listener_fd },
+        .events = linux.EPOLL.IN,
+    };
+    try linux.epoll_ctl(epoll_fd, .add, listener_fd, &events[0]);
 
     var recv_buf: [2048]u8 = undefined;
     while (true) {
-        const n = linux.read(socket, &recv_buf) catch |err| switch (err) {
-            error.EndOfStream => break,
-            else => |e| return e,
-        };
-        const to_write = recv_buf[0..n];
-        std.log.debug("read: {q}", .{to_write});
-        try linux.writeAll(socket, to_write);
+        const ready_events = try linux.epoll_wait(epoll_fd, &events, null);
+        for (ready_events) |event| {
+            if (event.data.fd == listener_fd) {
+                var client_addr_in: linux.sockaddr.in = undefined;
+                var client_addr_in_len: linux.socklen_t = @sizeOf(@TypeOf(client_addr_in));
+                const client = try linux.accept(listener_fd, @ptrCast(&client_addr_in), &client_addr_in_len);
+                var ev: linux.epoll_event = .{
+                    .data = .{ .fd = client },
+                    .events = linux.EPOLL.IN,
+                };
+                try linux.epoll_ctl(epoll_fd, .add, client, &ev);
+                std.log.debug("Got a new client from: {f}", .{createAddress(&client_addr_in)});
+            } else {
+                const client = event.data.fd;
+                const n = linux.read(client, &recv_buf) catch |err| switch (err) {
+                    error.EndOfStream => {
+                        try linux.epoll_ctl(epoll_fd, .delete, client, null);
+                        linux.close(client);
+                        std.log.debug("client disconnected", .{});
+                        continue;
+                    },
+                    else => |e| return e,
+                };
+                const to_write = recv_buf[0..n];
+                std.log.debug("read: {q}", .{to_write});
+                try linux.writeAll(client, to_write);
+            }
+        }
     }
+}
+
+pub fn createAddress(addr: *const linux.sockaddr.in) std.Io.net.IpAddress {
+    return .{
+        .ip4 = .{
+            .bytes = @bitCast(addr.addr),
+            .port = addr.port,
+        },
+    };
 }

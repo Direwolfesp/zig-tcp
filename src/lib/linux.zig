@@ -4,8 +4,10 @@
 //!
 
 const std = @import("std");
+const Io = std.Io;
 const l = std.os.linux;
 
+// re-export common symbols
 pub const fd_t = l.fd_t;
 pub const pid_t = l.pid_t;
 pub const AF = l.AF;
@@ -15,12 +17,94 @@ pub const SO = l.SO;
 pub const SA = l.SA;
 pub const SIG = l.SIG;
 pub const W = l.W;
+pub const EPOLL = l.EPOLL;
 pub const sockaddr = l.sockaddr;
 pub const socklen_t = l.socklen_t;
 pub const sigemptyset = l.sigemptyset;
 pub const Sigaction = l.Sigaction;
+pub const epoll_event = l.epoll_event;
 
-pub fn waitpid(pid: i32, status: *i32, flags: u32) !pid_t {
+pub const EpollCreateError = error{
+    OutOfMemory,
+    FdQuotaExceeded,
+};
+
+pub fn epoll_create() EpollCreateError!fd_t {
+    const rc = l.epoll_create();
+    return switch (l.errno(rc)) {
+        .SUCCESS => @intCast(rc),
+        .MFILE, .NFILE => error.FdQuotaExceeded,
+        .NOMEM => error.OutOfMemory,
+        else => unreachable,
+    };
+}
+
+pub const EpollWaitError = error{
+    BadFileDescriptor,
+    BadEvents,
+    InterrupedBySignal,
+};
+
+pub fn epoll_wait(
+    epoll_fd: fd_t,
+    events: []epoll_event,
+    timeout: ?Io.Duration,
+) EpollWaitError![]const epoll_event {
+    const rc = l.epoll_wait(
+        epoll_fd,
+        events.ptr,
+        @intCast(events.len),
+        if (timeout) |t| @intCast(t.toMilliseconds()) else -1,
+    );
+    return switch (l.errno(rc)) {
+        .SUCCESS => events[0..rc],
+        .BADF, .INVAL => error.BadFileDescriptor,
+        .FAULT => error.BadEvents,
+        .INTR => error.InterrupedBySignal,
+        else => unreachable,
+    };
+}
+
+pub const EpollCtl = enum(u32) {
+    add = l.EPOLL.CTL_ADD,
+    modify = l.EPOLL.CTL_MOD,
+    delete = l.EPOLL.CTL_DEL,
+};
+
+pub const EpollCtlError = error{
+    BadFileDescriptor,
+    /// When .add and the supplied fd is already registered
+    AlreadyRegistered,
+    /// When .modify or .delete and fd isn't being registered already
+    FdNotRegistered,
+    /// When .add and fd refers to other epoll instance.
+    TooManyReferences,
+    /// Memory or fd limit exceeded
+    SystemResources,
+};
+
+pub fn epoll_ctl(epoll_fd: fd_t, op: EpollCtl, fd: fd_t, event: ?*epoll_event) !void {
+    const rc = l.epoll_ctl(epoll_fd, @backingInt(op), fd, event);
+    return switch (l.errno(rc)) {
+        .SUCCESS => {},
+        .BADF, .INVAL, .PERM => error.BadFileDescriptor,
+        .EXIST => error.AlreadyRegistered,
+        .NOENT => error.FdNotRegistered,
+        .LOOP => error.TooManyReferences,
+        .NOMEM, .NOSPC => error.SystemResources,
+        else => |e| @panic(@tagName(e)),
+    };
+}
+
+pub const WaitError = error{
+    ChildDoesNotExist,
+    BadFlags,
+    PidTooSmall,
+    WouldBlock,
+    UnknownError,
+};
+
+pub fn waitpid(pid: i32, status: *i32, flags: u32) WaitError!pid_t {
     const rt = l.waitpid(pid, status, flags);
     return switch (l.errno(rt)) {
         .SUCCESS => @intCast(rt),
@@ -28,7 +112,7 @@ pub fn waitpid(pid: i32, status: *i32, flags: u32) !pid_t {
         .INVAL => error.BadFlags,
         .SRCH => error.PidTooSmall,
         .AGAIN => error.WouldBlock,
-        else => unreachable,
+        else => error.UnknownError,
     };
 }
 
