@@ -23,6 +23,13 @@ pub fn main() !void {
     try linux.listen(listener_fd, 128);
     std.log.debug("Listening on 127.0.0.1:7777", .{});
 
+    var act: linux.Sigaction = .{
+        .flags = linux.SA.RESTART, // important to avoid EINTR on accept()
+        .mask = linux.sigemptyset(),
+        .handler = .{ .handler = childTerm },
+    };
+    try linux.sigaction(.CHLD, &act, null);
+
     while (true) {
         var client_addr_in: linux.sockaddr.in = undefined;
         var client_addr_in_len: linux.socklen_t = @sizeOf(@TypeOf(client_addr_in));
@@ -58,5 +65,26 @@ fn handleClient(socket: linux.fd_t, address: *const linux.sockaddr.in) !void {
         const to_write = recv_buf[0..n];
         std.log.debug("read: {q}", .{to_write});
         try linux.writeAll(socket, to_write);
+    }
+}
+
+fn childTerm(sig: linux.SIG) callconv(.c) void {
+    switch (sig) {
+        .CHLD => while (true) {
+            var status: i32 = 0;
+            const pid: linux.pid_t = linux.waitpid(-1, &status, linux.W.NOHANG) catch break;
+            if (pid <= 0) break;
+            const u_status: u32 = @intCast(status);
+            if (linux.W.IFEXITED(u_status)) {
+                std.log.debug("Child {d} exited ({d})", .{
+                    pid, linux.W.EXITSTATUS(u_status),
+                });
+            } else if (linux.W.IFSIGNALED(u_status)) {
+                std.log.debug("Child {d} terminated by a signal ({t})", .{
+                    pid, linux.W.TERMSIG(u_status),
+                });
+            }
+        },
+        else => unreachable,
     }
 }
