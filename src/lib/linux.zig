@@ -206,19 +206,34 @@ pub fn accept(fd: fd_t, noalias addr: ?*sockaddr, noalias len: ?*socklen_t) Acce
     };
 }
 
-pub fn read(fd: fd_t, buf: []u8) error{ ReadFailed, EndOfStream }!usize {
+pub const ReadError = error{
+    /// The other end has marked the fd as closed, or reached EOF.
+    /// Usually not an error.
+    EndOfStream,
+    /// O_NONBLOCK was used and the read would block
+    WouldBlock,
+    /// fd refers to a directory
+    IsDir,
+    /// generic read error
+    ReadFailed,
+};
+
+pub fn read(fd: fd_t, buf: []u8) ReadError!usize {
     const rt = l.read(fd, buf.ptr, buf.len);
     return switch (l.errno(rt)) {
         .SUCCESS => if (rt == 0) error.EndOfStream else rt,
+        .AGAIN,
+        => error.WouldBlock,
+        .ISDIR => error.IsDir,
         else => error.ReadFailed,
     };
 }
 
 pub fn writeAll(fd: fd_t, bytes: []const u8) error{WriteFailed}!void {
     var i: usize = 0;
-    var rt: usize = 0;
-    while (i != bytes.len) : (i += rt) {
-        rt = l.write(fd, bytes[i..].ptr, bytes[i..].len);
-        if (l.errno(rt) != .SUCCESS) return error.WriteFailed;
+    var n: usize = 0;
+    while (i != bytes.len) : (i += n) {
+        n = l.write(fd, bytes[i..].ptr, bytes[i..].len);
+        if (l.errno(n) != .SUCCESS) return error.WriteFailed;
     }
 }

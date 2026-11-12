@@ -26,6 +26,7 @@ pub fn main() !void {
     // initialize epoll instant
     var events: [128]linux.epoll_event = undefined;
     const epoll_fd = try linux.epoll_create();
+    defer linux.close(epoll_fd);
 
     // register listener socket
     events[0] = .{
@@ -47,7 +48,7 @@ pub fn main() !void {
                     .events = linux.EPOLL.IN,
                 };
                 try linux.epoll_ctl(epoll_fd, .add, client, &ev);
-                std.log.debug("Got a new client from: {f}", .{createAddress(&client_addr_in)});
+                std.log.debug("Got a new client from: {f}", .{fmtAddress(&client_addr_in)});
             } else {
                 const client = event.data.fd;
                 const n = linux.read(client, &recv_buf) catch |err| switch (err) {
@@ -67,7 +68,7 @@ pub fn main() !void {
     }
 }
 
-pub fn createAddress(addr: *const linux.sockaddr.in) std.Io.net.IpAddress {
+pub fn fmtAddress(addr: *const linux.sockaddr.in) std.Io.net.IpAddress {
     return .{
         .ip4 = .{
             .bytes = @bitCast(addr.addr),
