@@ -4,6 +4,7 @@
 //!
 
 const std = @import("std");
+const c = @import("c"); // necessary for select(2)
 const Io = std.Io;
 const l = std.os.linux;
 
@@ -24,8 +25,54 @@ pub const socklen_t = l.socklen_t;
 pub const sigemptyset = l.sigemptyset;
 pub const Sigaction = l.Sigaction;
 pub const epoll_event = l.epoll_event;
+pub const fd_set = c.fd_set;
+pub const FD_ISSET = c.FD_ISSET;
+pub const FD_SET = c.FD_SET;
+pub const FD_ZERO = c.FD_ZERO;
+pub const STDIN_FILENO = l.STDIN_FILENO;
+pub const STDOUT_FILENO = l.STDOUT_FILENO;
+pub const STDERR_FILENO = l.STDERR_FILENO;
 
-pub fn recvfrom(fd: fd_t, buf: []u8, flags: u32, noalias addr: ?*sockaddr.in, addr_len: ?*u32) ![]const u8 {
+pub const SelectError = error{
+    BadFileDescriptor,
+    InterrupedBySignal,
+    BadArguments,
+    OutOfMemory,
+};
+
+pub fn select(
+    nfds: fd_t,
+    noalias readfds: ?*fd_set,
+    noalias writefds: ?*fd_set,
+    noalias exceptfds: ?*fd_set,
+    timeout: ?*c.struct_timeval,
+) SelectError!usize {
+    const rc = c.select(nfds, readfds, writefds, exceptfds, timeout);
+    return switch (l.errno(rc)) {
+        .SUCCESS => @intCast(rc),
+        .BADF => error.BadFileDescriptor,
+        .INTR => error.InterrupedBySignal,
+        .INVAL => error.BadArguments,
+        .NOMEM => error.OutOfMemory,
+        else => |e| std.debug.panic("TODO: handle {t}", .{e}),
+    };
+}
+
+pub const SendRecvError = error{
+    WouldBlock,
+    InterrupedBySignal,
+    OutOfMemory,
+    BadFileDescriptor,
+    Closed,
+};
+
+pub fn recvfrom(
+    fd: fd_t,
+    buf: []u8,
+    flags: u32,
+    noalias addr: ?*sockaddr.in,
+    addr_len: ?*u32,
+) SendRecvError![]const u8 {
     const rc = l.recvfrom(fd, buf.ptr, buf.len, flags, @ptrCast(addr), addr_len);
     return switch (l.errno(rc)) {
         .SUCCESS => buf[0..rc],
@@ -38,7 +85,13 @@ pub fn recvfrom(fd: fd_t, buf: []u8, flags: u32, noalias addr: ?*sockaddr.in, ad
     };
 }
 
-pub fn sendto(fd: fd_t, buf: []const u8, flags: u32, noalias addr: ?*sockaddr.in, addr_len: u32) !usize {
+pub fn sendto(
+    fd: fd_t,
+    buf: []const u8,
+    flags: u32,
+    noalias addr: ?*sockaddr.in,
+    addr_len: u32,
+) SendRecvError!usize {
     const rc = l.sendto(fd, buf.ptr, buf.len, flags, @ptrCast(addr), addr_len);
     return switch (l.errno(rc)) {
         .SUCCESS => rc,

@@ -67,7 +67,9 @@ pub fn main(init: std.process.Init) !void {
             std.log.debug("Exiting...", .{});
             break;
         } else {
-            std.log.debug("Command {c} not supported", .{msg_trimmed[0]});
+            std.log.debug("Command {?} not supported", .{
+                if (msg_trimmed.len > 0) msg_trimmed[0] else null,
+            });
         }
     }
 }
