@@ -31,7 +31,10 @@ pub fn main(init: std.process.Init) !void {
     std.log.debug("Listening on 127.0.0.1:7777", .{});
 
     // associate monitored file descriptors for ease of use
-    const monitored = &.{
+    const monitored = [_]struct {
+        fd: linux.fd_t,
+        name: enum { server, stdin },
+    }{
         .{ .fd = listener_fd, .name = .server },
         .{ .fd = linux.STDIN_FILENO, .name = .stdin },
     };
@@ -45,7 +48,7 @@ pub fn main(init: std.process.Init) !void {
         defer _ = arena.reset(.retain_capacity);
         linux.FD_ZERO(&set);
         for (monitored) |file| linux.FD_SET(&set, file.fd);
-        _ = linux.select(listener_fd + 1, &set, null, null, null);
+        _ = try linux.select(listener_fd + 1, &set, null, null, null);
 
         for (monitored) |file| if (linux.FD_ISSET(file.fd, &set)) {
             const command = std.mem.trim(u8, cmd_raw: switch (file.name) {
@@ -66,7 +69,7 @@ pub fn main(init: std.process.Init) !void {
                 },
             }, &std.ascii.whitespace);
 
-            const response = getResponse(io, arena, command) orelse break :outer;
+            const response = getResponse(io, arena.allocator(), command) orelse break :outer;
 
             switch (file.name) {
                 .server => {
@@ -75,6 +78,7 @@ pub fn main(init: std.process.Init) !void {
                 },
                 .stdin => {
                     try linux.writeAll(linux.STDOUT_FILENO, response);
+                    try linux.writeAll(linux.STDOUT_FILENO, "\n");
                 },
             }
         };
