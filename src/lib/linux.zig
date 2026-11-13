@@ -18,11 +18,38 @@ pub const SA = l.SA;
 pub const SIG = l.SIG;
 pub const W = l.W;
 pub const EPOLL = l.EPOLL;
+pub const MSG = l.MSG;
 pub const sockaddr = l.sockaddr;
 pub const socklen_t = l.socklen_t;
 pub const sigemptyset = l.sigemptyset;
 pub const Sigaction = l.Sigaction;
 pub const epoll_event = l.epoll_event;
+
+pub fn recvfrom(fd: fd_t, buf: []u8, flags: u32, noalias addr: ?*sockaddr.in, addr_len: ?*u32) ![]const u8 {
+    const rc = l.recvfrom(fd, buf.ptr, buf.len, flags, @ptrCast(addr), addr_len);
+    return switch (l.errno(rc)) {
+        .SUCCESS => buf[0..rc],
+        .AGAIN => error.WouldBlock,
+        .INTR => error.InterrupedBySignal,
+        .NOMEM => error.OutOfMemory,
+        .BADF, .NOTSOCK, .INVAL => error.BadFileDescriptor,
+        .CONNREFUSED => error.Closed,
+        else => |e| std.debug.panic("TODO: handle {t}", .{e}),
+    };
+}
+
+pub fn sendto(fd: fd_t, buf: []const u8, flags: u32, noalias addr: ?*sockaddr.in, addr_len: u32) !usize {
+    const rc = l.sendto(fd, buf.ptr, buf.len, flags, @ptrCast(addr), addr_len);
+    return switch (l.errno(rc)) {
+        .SUCCESS => rc,
+        .AGAIN => error.WouldBlock,
+        .INTR => error.InterrupedBySignal,
+        .NOMEM => error.OutOfMemory,
+        .BADF, .NOTSOCK, .INVAL => error.BadFileDescriptor,
+        .CONNREFUSED => error.Closed,
+        else => |e| std.debug.panic("TODO: handle {t}", .{e}),
+    };
+}
 
 pub const EpollCreateError = error{
     OutOfMemory,

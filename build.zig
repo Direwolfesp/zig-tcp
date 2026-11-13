@@ -4,12 +4,14 @@ const Implementation = enum {
     naive,
     fork,
     epoll,
+    udp,
 
     pub fn path(self: Implementation) []const u8 {
         return switch (self) {
             .naive => "src/server-naive.zig",
             .fork => "src/server-fork.zig",
             .epoll => "src/server-epoll.zig",
+            .udp => "src/server-udp.zig",
         };
     }
 
