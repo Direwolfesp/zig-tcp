@@ -1,6 +1,8 @@
 const std = @import("std");
 const linux = @import("linux");
 
+const PORT = 7777;
+
 pub fn main(init: std.process.Init) !void {
     std.log.debug("Im the udp one", .{});
     const io = init.io;
@@ -20,10 +22,10 @@ pub fn main(init: std.process.Init) !void {
 
     var addr: linux.sockaddr.in = .{
         .addr = std.mem.readInt(u32, &[_]u8{ 127, 0, 0, 1 }, .little),
-        .port = std.mem.nativeToBig(u16, 7777),
+        .port = std.mem.nativeToBig(u16, PORT),
     };
     try linux.bind(listener_fd, &addr);
-    std.log.debug("Listening on 127.0.0.1:7777", .{});
+    std.log.debug("Listening on 127.0.0.1:{d}", .{PORT});
 
     var recv_buf: [256]u8 = undefined;
     while (true) {
@@ -67,7 +69,7 @@ pub fn main(init: std.process.Init) !void {
             std.log.debug("Exiting...", .{});
             break;
         } else {
-            std.log.debug("Command {?} not supported", .{
+            std.log.debug("Command '{?c}' not supported", .{
                 if (msg_trimmed.len > 0) msg_trimmed[0] else null,
             });
         }
